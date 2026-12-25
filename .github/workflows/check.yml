@@ -1,0 +1,27 @@
+name: Check ShopeeFood
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - run: node check.js
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+      - name: Lưu trạng thái mới
+        run: |
+          if [ -f status.txt ]; then
+            git config --local user.email "action@github.com"
+            git config --local user.name "GitHub Action"
+            git add status.txt
+            git diff --staged --quiet || git commit -m "Update status"
+            git push
+          fi
