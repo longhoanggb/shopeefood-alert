@@ -1,8 +1,8 @@
-const puppeteer = require('puppeteer');
 const fs = require('fs');
 
 const WEBHOOK_URL = process.env.WEBHOOK_URL;
-const STORE_URL = 'https://shopeefood.vn/u/9BFeuSd';
+const STORE_URL = 'https://shopeefood.vn/now-food/shop/743406';
+const API_URL = 'https://gappapi.deliverynow.vn/api/delivery/get_detail?id_type=2&request_id=743406';
 const STATUS_FILE = 'status.txt';
 
 const INTERVAL_MS = 10 * 1000;
@@ -19,50 +19,47 @@ async function sendWebhook(message) {
     if (!res.ok) console.error('Lỗi gửi webhook:', res.status);
 }
 
+async function checkStatusViaAPI() {
+    const res = await fetch(API_URL, {
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'X-Foody-Client-Type': '1',
+            'X-Foody-App-Type': '1004',
+            'X-Foody-Api-Version': '1',
+            'X-Foody-Client-Language': 'vi',
+            'Origin': 'https://shopeefood.vn',
+            'Referer': STORE_URL
+        }
+    });
+
+    if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    // Kiểm tra trạng thái mở cửa từ API
+    if (data && data.reply && data.reply.delivery_detail) {
+        const detail = data.reply.delivery_detail;
+        const isOpen = detail.is_open === true;
+        console.log(`Quán: ${detail.name} | is_open: ${detail.is_open}`);
+        return isOpen ? 'OPEN' : 'CLOSED';
+    }
+
+    console.log('--- DEBUG API:', JSON.stringify(data).slice(0, 300));
+    return 'UNKNOWN';
+}
+
 async function run() {
     let lastStatus = fs.existsSync(STATUS_FILE)
         ? fs.readFileSync(STATUS_FILE, 'utf8').trim()
         : 'UNKNOWN';
 
-    const browser = await puppeteer.launch({
-        headless: 'new',
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
-    });
-    const page = await browser.newPage();
-    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-
-    await page.setRequestInterception(true);
-    page.on('request', (req) => {
-        if (['image', 'stylesheet', 'font'].includes(req.resourceType())) {
-            req.abort();
-        } else {
-            req.continue();
-        }
-    });
-
     const startTime = Date.now();
-    let loggedDebug = false; // Chỉ in log kiểm tra 1 lần để đỡ rối
 
     while (Date.now() - startTime < TOTAL_DURATION_MS) {
         try {
-            await page.goto(STORE_URL, { waitUntil: 'networkidle2', timeout: 25000 });
-            const pageText = await page.evaluate(() => document.body.innerText);
-
-            let currentStatus = 'UNKNOWN';
-            if (pageText.includes('Đóng cửa') || pageText.includes('Tạm nghỉ') || pageText.includes('Hết giờ nhận đơn')) {
-                currentStatus = 'CLOSED';
-            } else if (pageText.includes('Mở cửa') || pageText.includes('Đang mở')) {
-                currentStatus = 'OPEN';
-            }
-
+            const currentStatus = await checkStatusViaAPI();
             console.log(`[${new Date().toLocaleTimeString('vi-VN')}] Cũ: ${lastStatus} | Mới: ${currentStatus}`);
-
-            if (currentStatus === 'UNKNOWN' && !loggedDebug) {
-                loggedDebug = true;
-                console.log('--- DEBUG URL:', page.url());
-                console.log('--- DEBUG TITLE:', await page.title());
-                console.log('--- DEBUG TEXT:', pageText.replace(/\s+/g, ' ').slice(0, 500));
-            }
 
             if (currentStatus === 'OPEN' && lastStatus !== 'OPEN') {
                 await sendWebhook(`🟢 **ShopeeFood đã MỞ NHẬN ĐƠN!**\nĐặt ngay: ${STORE_URL}`);
@@ -78,8 +75,6 @@ async function run() {
 
         await sleep(INTERVAL_MS);
     }
-
-    await browser.close();
 }
 
 run().catch(err => {
