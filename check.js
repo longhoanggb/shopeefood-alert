@@ -5,8 +5,8 @@ const WEBHOOK_URL = process.env.WEBHOOK_URL;
 const STORE_URL = 'https://shopeefood.vn/u/9BFeuSd';
 const STATUS_FILE = 'status.txt';
 
-const INTERVAL_MS = 10 * 1000;      // Check mỗi 10 giây
-const TOTAL_DURATION_MS = 4.5 * 60 * 1000; // Chạy liên tục trong 4.5 phút rồi nghỉ để lượt sau nối tiếp
+const INTERVAL_MS = 10 * 1000;
+const TOTAL_DURATION_MS = 4.5 * 60 * 1000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -41,6 +41,7 @@ async function run() {
     });
 
     const startTime = Date.now();
+    let loggedDebug = false; // Chỉ in log kiểm tra 1 lần để đỡ rối
 
     while (Date.now() - startTime < TOTAL_DURATION_MS) {
         try {
@@ -56,12 +57,17 @@ async function run() {
 
             console.log(`[${new Date().toLocaleTimeString('vi-VN')}] Cũ: ${lastStatus} | Mới: ${currentStatus}`);
 
-            // CHỈ gửi thông báo khi chuyển sang OPEN (từ CLOSED hoặc UNKNOWN)
+            if (currentStatus === 'UNKNOWN' && !loggedDebug) {
+                loggedDebug = true;
+                console.log('--- DEBUG URL:', page.url());
+                console.log('--- DEBUG TITLE:', await page.title());
+                console.log('--- DEBUG TEXT:', pageText.replace(/\s+/g, ' ').slice(0, 500));
+            }
+
             if (currentStatus === 'OPEN' && lastStatus !== 'OPEN') {
                 await sendWebhook(`🟢 **ShopeeFood đã MỞ NHẬN ĐƠN!**\nĐặt ngay: ${STORE_URL}`);
             }
 
-            // Vẫn cập nhật trạng thái vào file để lần sau mở lại còn biết mà báo
             if (currentStatus !== 'UNKNOWN' && currentStatus !== lastStatus) {
                 lastStatus = currentStatus;
                 fs.writeFileSync(STATUS_FILE, currentStatus);
